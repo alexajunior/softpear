@@ -271,6 +271,24 @@ export function useSoftpear() {
     }
   }, []);
 
+  const restoreSession = useCallback(async () => {
+    try {
+      const response = await fetch("/api/session", { cache: "no-store" });
+      if (!response.ok) {
+        throw new Error("Unable to check the saved billing session.");
+      }
+      const result = (await response.json()) as { hasCustomer?: boolean };
+      if (result.hasCustomer) {
+        await fetchLedger(true);
+      }
+    } catch (err) {
+      toast.error("Session restore failed", {
+        description:
+          err instanceof Error ? err.message : "Unable to restore the billing session.",
+      });
+    }
+  }, [fetchLedger]);
+
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
@@ -320,16 +338,16 @@ export function useSoftpear() {
       toast.warning("Stripe Checkout cancelled", {
         description: "You can retry buyer onboarding whenever you are ready.",
       });
-      void Promise.resolve().then(() => fetchLedger(true));
+      void Promise.resolve().then(restoreSession);
     } else if (checkout === "success") {
       toast.error("Checkout confirmation is missing", {
         description:
           "Return to Softpear and complete checkout again to confirm your payment.",
       });
     } else {
-      void Promise.resolve().then(() => fetchLedger(true));
+      void Promise.resolve().then(restoreSession);
     }
-  }, [searchParams, fetchLedger]);
+  }, [searchParams, fetchLedger, restoreSession]);
 
   const onboard = async () => {
     if (onboarding) return;
