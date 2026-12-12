@@ -272,12 +272,12 @@ export function useSoftpear() {
       typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
 
     const activeId = urlCustomerId || storedId || null;
-    if (activeId) {
-      setCustomerId(activeId);
-      if (typeof window !== "undefined") {
-        localStorage.setItem(STORAGE_KEY, activeId);
+    const activateCustomer = async (id: string) => {
+      if (await fetchLedger(id)) {
+        setCustomerId(id);
+        localStorage.setItem(STORAGE_KEY, id);
       }
-    }
+    };
 
     if (checkout === "success" && urlCustomerId) {
       toast.success("Checkout complete", {
@@ -285,7 +285,7 @@ export function useSoftpear() {
       });
       (async () => {
         try {
-          await fetch("/api/onboard/confirm", {
+          const response = await fetch("/api/onboard/confirm", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -293,19 +293,35 @@ export function useSoftpear() {
               sessionId: sessionId || undefined,
             }),
           });
+          const result = await response.json();
+          if (!response.ok) {
+            toast.error("Credit grant provisioning failed", {
+              description:
+                result.error || "Unable to provision the prepaid credit grant.",
+            });
+          }
+        } catch (err) {
+          toast.error("Credit grant provisioning failed", {
+            description:
+              err instanceof Error
+                ? err.message
+                : "Unable to provision the prepaid credit grant.",
+          });
         } finally {
-          await fetchLedger(urlCustomerId);
+          await activateCustomer(urlCustomerId);
         }
       })();
     } else if (checkout === "cancelled") {
       toast.warning("Stripe Checkout cancelled", {
         description: "You can retry buyer onboarding whenever you are ready.",
       });
-      if (activeId) {
-        fetchLedger(activeId);
+      if (storedId && storedId !== urlCustomerId) {
+        activateCustomer(storedId);
+      } else {
+        localStorage.removeItem(STORAGE_KEY);
       }
     } else if (activeId) {
-      fetchLedger(activeId);
+      activateCustomer(activeId);
     }
   }, [searchParams, fetchLedger]);
 
@@ -346,30 +362,40 @@ export function useSoftpear() {
 
   const loadCustomer = async () => {
     const id = customerInput.trim();
-    if (!id) return;
+    if (!id) {
+      toast.info("Enter a Stripe customer ID to load an existing buyer.");
+      return;
+    }
     if (!/^cus_[A-Za-z0-9]{4,}$/.test(id)) {
       toast.error("Enter a valid Stripe customer ID", {
         description: "Customer IDs start with cus_",
       });
       return;
     }
-    setCustomerId(id);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY, id);
-    }
-    setCharts(seedCharts());
-    setPeriodMetered(0);
-    setBlockedTotal(0);
-    setHasRun(false);
     const ok = await fetchLedger(id);
     if (ok) {
+      setCustomerId(id);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(STORAGE_KEY, id);
+      }
+      setCharts(seedCharts());
+      setPeriodMetered(0);
+      setBlockedTotal(0);
+      setHasRun(false);
       setCustomerInput("");
       toast.success("Customer loaded", { description: id });
     }
   };
 
   const runBatch = async () => {
-    if (!customerId || running) return;
+    if (running) return;
+    if (!customerId) {
+      toast.info("Onboard or load a buyer before running the clinical batch.", {
+        description:
+          "The batch only meters verified charts against a real Stripe customer.",
+      });
+      return;
+    }
     const parsed = Number.parseFloat(spendCap);
     const spendCapUsd = Number.isFinite(parsed) && parsed >= 0 ? parsed : 500;
 
@@ -454,7 +480,14 @@ export function useSoftpear() {
   };
 
   const simulateSla = async () => {
-    if (!customerId || slaBusy) return;
+    if (slaBusy) return;
+    if (!customerId) {
+      toast.info("Onboard or load a buyer before issuing an SLA rebate.", {
+        description:
+          "The $2.00 rebate is recorded as a Stripe customer balance transaction.",
+      });
+      return;
+    }
     setSlaBusy(true);
     try {
       const res = await fetch("/api/sla/rebate", {
@@ -487,12 +520,27 @@ export function useSoftpear() {
   };
 
   const refreshLedger = async () => {
-    if (!customerId || refreshing) return;
+    if (refreshing) return;
+    if (!customerId) {
+      toast.info("Load a Stripe customer to refresh the live ledger.");
+      return;
+    }
     await fetchLedger(customerId);
   };
 
   const advanceClock = async () => {
-    if (!customerId || !clockId || advancing) return;
+    if (advancing) return;
+    if (!customerId) {
+      toast.info("Onboard or load a buyer before advancing the billing clock.");
+      return;
+    }
+    if (!clockId) {
+      toast.info("This buyer has no Stripe Test Clock attached.", {
+        description:
+          "Enable the 30-day test clock when onboarding a buyer, then load that customer.",
+      });
+      return;
+    }
     setAdvancing(true);
     try {
       const res = await fetch("/api/advance-clock", {

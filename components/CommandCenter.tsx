@@ -45,6 +45,29 @@ function RuleBadge({ label, state }: { label: string; state: string }) {
 export default function CommandCenter() {
   const sp = useSoftpear();
   const creditPct = sp.creditGrant ? (sp.creditRemaining / COMMIT) * 100 : 0;
+  const scrollTo = (id: string) =>
+    document.getElementById(id)?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+  const stepActions = [
+    () => {
+      scrollTo("buyer-onboarding");
+      sp.onboard();
+    },
+    () => {
+      scrollTo(sp.customerId ? "clinical-batch" : "buyer-onboarding");
+      sp.runBatch();
+    },
+    () => {
+      scrollTo(sp.customerId ? "sla-enforcement" : "buyer-onboarding");
+      sp.simulateSla();
+    },
+    () => {
+      scrollTo(sp.customerId ? "billing-simulator" : "buyer-onboarding");
+      sp.advanceClock();
+    },
+  ];
 
   return (
     <main className="relative min-h-screen overflow-x-hidden bg-background text-foreground">
@@ -95,20 +118,26 @@ export default function CommandCenter() {
               {["Onboard buyer", "Run clinical batch", "SLA rebate", "Advance 30 days"].map((label, index) => (
                 <li
                   key={label}
-                  data-done={sp.steps[index]}
-                  className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-white/55 py-1.5 pl-1.5 pr-4 text-sm font-medium text-slate-500 shadow-sm backdrop-blur-xl data-[done=true]:text-slate-950"
+                  className="flex"
                 >
-                  <span className="flex size-6 items-center justify-center rounded-full bg-slate-200/70 text-xs font-semibold data-[done=true]:bg-emerald-600 data-[done=true]:text-white">
-                    {sp.steps[index] ? <Check className="size-3.5" strokeWidth={3} /> : index + 1}
-                  </span>
-                  {label}
+                  <button
+                    type="button"
+                    onClick={stepActions[index]}
+                    data-done={sp.steps[index]}
+                    className="group inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/80 bg-white/55 py-1.5 pl-1.5 pr-4 text-sm font-medium text-slate-500 shadow-sm backdrop-blur-xl transition hover:-translate-y-0.5 hover:bg-white/80 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary data-[done=true]:text-slate-950"
+                  >
+                    <span className="flex size-6 items-center justify-center rounded-full bg-slate-200/70 text-xs font-semibold group-data-[done=true]:bg-emerald-600 group-data-[done=true]:text-white">
+                      {sp.steps[index] ? <Check className="size-3.5" strokeWidth={3} /> : index + 1}
+                    </span>
+                    {label}
+                  </button>
                 </li>
               ))}
             </ol>
           </div>
 
           <div className="lg:col-span-5">
-            <div className="rounded-[24px] border border-white/80 bg-card p-6 shadow-[inset_0_1px_0_white,0_40px_80px_-30px_rgba(51,65,85,0.35)] backdrop-blur-2xl">
+            <div id="buyer-onboarding" className="scroll-mt-24 rounded-[24px] border border-white/80 bg-card p-6 shadow-[inset_0_1px_0_white,0_40px_80px_-30px_rgba(51,65,85,0.35)] backdrop-blur-2xl">
               <div className="flex items-start justify-between">
                 <div>
                   <h2 className="text-sm font-medium text-slate-500">Stripe customer</h2>
@@ -133,7 +162,7 @@ export default function CommandCenter() {
                     placeholder="cus_…"
                     className="min-w-0 flex-1 rounded-xl border border-white/80 bg-white/55 px-4 py-3 text-[17px] outline-none focus:ring-2 focus:ring-primary"
                   />
-                  <button type="button" onClick={sp.loadCustomer} disabled={!sp.customerInput.trim()} className="rounded-full border border-white/80 bg-white/55 px-5 text-sm font-medium disabled:opacity-50">
+                  <button type="button" onClick={sp.loadCustomer} className="rounded-full border border-white/80 bg-white/55 px-5 text-sm font-medium transition hover:bg-white/80">
                     Load
                   </button>
                 </div>
@@ -185,7 +214,7 @@ export default function CommandCenter() {
         </div>
 
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-          <section className="overflow-hidden rounded-[24px] border border-white/80 bg-card shadow-[inset_0_1px_0_white,0_24px_60px_-28px_rgba(51,65,85,0.4)] backdrop-blur-2xl xl:col-span-8">
+          <section id="clinical-batch" className="scroll-mt-24 overflow-hidden rounded-[24px] border border-white/80 bg-card shadow-[inset_0_1px_0_white,0_24px_60px_-28px_rgba(51,65,85,0.4)] backdrop-blur-2xl xl:col-span-8">
             <div className="flex flex-wrap items-start justify-between gap-4 p-6">
               <div className="flex gap-4">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-slate-950 text-white"><Terminal className="size-5" /></span>
@@ -200,7 +229,7 @@ export default function CommandCenter() {
                 <p className="mt-1 text-xs text-slate-500">Tip: set to <button type="button" onClick={() => sp.setSpendCap("0.60")} className="font-semibold text-primary underline">0.60</button> to test a mid-batch halt.</p>
               </div>
               <div className="flex flex-col items-end">
-                <button type="button" onClick={sp.runBatch} disabled={!sp.customerId || sp.running} className="flex min-h-[44px] items-center gap-2 rounded-full bg-primary px-6 text-sm font-medium text-white disabled:opacity-50">
+                <button type="button" onClick={() => { if (!sp.customerId) scrollTo("buyer-onboarding"); sp.runBatch(); }} disabled={sp.running} className="flex min-h-[44px] items-center gap-2 rounded-full bg-primary px-6 text-sm font-medium text-white transition hover:-translate-y-px hover:shadow-md disabled:cursor-wait disabled:opacity-60">
                   {sp.running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4 fill-current" />}
                   {sp.running ? "Validating batch…" : "Run 6-Chart Clinical Batch"}
                 </button>
@@ -226,21 +255,21 @@ export default function CommandCenter() {
           </section>
 
           <div className="flex flex-col gap-6 xl:col-span-4">
-            <section className="rounded-[24px] border border-white/80 bg-card p-6 shadow-[inset_0_1px_0_white,0_24px_60px_-28px_rgba(51,65,85,0.4)] backdrop-blur-2xl">
+            <section id="sla-enforcement" className="scroll-mt-24 rounded-[24px] border border-white/80 bg-card p-6 shadow-[inset_0_1px_0_white,0_24px_60px_-28px_rgba(51,65,85,0.4)] backdrop-blur-2xl">
               <div className="flex gap-4"><span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-slate-800"><Zap className="size-5" /></span><div><h2 className="text-[21px] font-semibold tracking-tight">Unbreakable SLA enforcement</h2><p className="mt-1 text-sm text-slate-500">Issue instant Stripe Customer Balance rebates.</p></div></div>
-              <button type="button" onClick={sp.simulateSla} disabled={!sp.customerId || sp.slaBusy} className="mt-5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-slate-900/10 bg-white/45 text-sm font-medium disabled:opacity-50">{sp.slaBusy && <Loader2 className="size-4 animate-spin" />}Simulate SLA Breach Rebate (−$2.00)</button>
+              <button type="button" onClick={() => { if (!sp.customerId) scrollTo("buyer-onboarding"); sp.simulateSla(); }} disabled={sp.slaBusy} className="mt-5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-slate-900/10 bg-white/45 text-sm font-medium transition hover:bg-white/80 disabled:cursor-wait disabled:opacity-60">{sp.slaBusy && <Loader2 className="size-4 animate-spin" />}Simulate SLA Breach Rebate (−$2.00)</button>
               <div className="mt-4 rounded-xl border border-slate-900/10 bg-white/30 p-4"><div className="flex justify-between"><h3 className="text-xs font-medium text-slate-500">Stripe balance transactions</h3><p className="text-xs font-semibold text-blue-700">${sp.slaBalance.toFixed(2)}</p></div>{sp.slaTxns.length === 0 ? <p className="py-5 text-center text-sm text-slate-500">No SLA balance transactions yet.</p> : <ul className="mt-2 max-h-44 divide-y divide-slate-900/10 overflow-y-auto">{sp.slaTxns.map((tx) => <li key={tx.id} className="flex justify-between py-2"><div><p className="max-w-[220px] truncate text-sm font-medium">{tx.description}</p><p className="text-xs text-slate-500">{tx.id}</p></div><p className="text-sm font-semibold text-emerald-700">${tx.amount.toFixed(2)}</p></li>)}</ul>}</div>
             </section>
 
             <section className="rounded-[24px] border border-white/80 bg-card p-6 shadow-[inset_0_1px_0_white,0_24px_60px_-28px_rgba(51,65,85,0.4)] backdrop-blur-2xl">
-              <div className="flex items-start justify-between gap-3"><div className="flex gap-4"><span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-700"><FileText className="size-5" /></span><div><h2 className="text-[21px] font-semibold tracking-tight">Upcoming invoice</h2><p className="mt-1 text-sm text-slate-500">Live Stripe invoice preview</p></div></div><button type="button" onClick={sp.refreshLedger} disabled={!sp.customerId || sp.refreshing} aria-label="Refresh Stripe ledger" className="flex size-10 shrink-0 items-center justify-center rounded-full border border-slate-900/10 bg-white/45"><RefreshCw className={`size-4 ${sp.refreshing ? "animate-spin" : ""}`} /></button></div>
+              <div className="flex items-start justify-between gap-3"><div className="flex gap-4"><span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-700"><FileText className="size-5" /></span><div><h2 className="text-[21px] font-semibold tracking-tight">Upcoming invoice</h2><p className="mt-1 text-sm text-slate-500">Live Stripe invoice preview</p></div></div><button type="button" onClick={sp.refreshLedger} disabled={sp.refreshing} aria-label="Refresh Stripe ledger" className="flex size-10 shrink-0 items-center justify-center rounded-full border border-slate-900/10 bg-white/45 transition hover:bg-white/80 disabled:cursor-wait disabled:opacity-60"><RefreshCw className={`size-4 ${sp.refreshing ? "animate-spin" : ""}`} /></button></div>
               {sp.customerId ? <div className="mt-4"><div className="flex justify-between py-2"><span className="text-sm">Verified clinical charts</span><span className="text-sm font-medium">${sp.usage.toFixed(2)}</span></div><div className="flex justify-between py-2 text-sm text-slate-500"><span>Prepaid credit grant</span><span>-${sp.creditApplied.toFixed(2)}</span></div><div className="flex justify-between border-t border-slate-900/10 pt-3"><span className="text-sm font-semibold">Amount due</span><span className="text-[28px] font-semibold tracking-tight">${sp.net.toFixed(2)}</span></div></div> : <p className="mt-4 rounded-xl border border-slate-900/10 bg-white/30 p-4 text-center text-sm text-slate-500">Load or onboard a customer to inspect the invoice.</p>}
             </section>
 
-            <section className="rounded-[24px] border border-white/80 bg-card p-6 shadow-[inset_0_1px_0_white,0_24px_60px_-28px_rgba(51,65,85,0.4)] backdrop-blur-2xl">
+            <section id="billing-simulator" className="scroll-mt-24 rounded-[24px] border border-white/80 bg-card p-6 shadow-[inset_0_1px_0_white,0_24px_60px_-28px_rgba(51,65,85,0.4)] backdrop-blur-2xl">
               <div className="flex gap-4"><span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700"><Clock3 className="size-5" /></span><div><h2 className="text-[21px] font-semibold tracking-tight">30-day billing simulator</h2><p className="mt-1 text-sm text-slate-500">Time-travel the Stripe Test Clock.</p></div></div>
               <div className="mt-4 flex items-center justify-between rounded-xl border border-slate-900/10 bg-white/30 px-4 py-3"><p className="text-xs text-slate-500">Test clock</p><p className="text-sm font-medium">{sp.clockId ? shortDate(sp.clockDate) : sp.customerId ? "Not attached" : "—"}</p></div>
-              <button type="button" onClick={sp.advanceClock} disabled={!sp.customerId || !sp.clockId || sp.advancing} className="mt-2 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-slate-900/10 bg-white/45 text-sm font-medium disabled:opacity-50">{sp.advancing && <Loader2 className="size-4 animate-spin" />}{sp.advancing ? "Advancing clock…" : "Advance Test Clock +30 Days"}</button>
+              <button type="button" onClick={() => { if (!sp.customerId) scrollTo("buyer-onboarding"); sp.advanceClock(); }} disabled={sp.advancing} className="mt-2 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-slate-900/10 bg-white/45 text-sm font-medium transition hover:bg-white/80 disabled:cursor-wait disabled:opacity-60">{sp.advancing && <Loader2 className="size-4 animate-spin" />}{sp.advancing ? "Advancing clock…" : "Advance Test Clock +30 Days"}</button>
               <h3 className="mt-5 text-xs font-medium text-slate-500">Finalized invoice history</h3>
               {sp.invoices.length === 0 ? <p className="mt-2 rounded-xl border border-slate-900/10 bg-white/30 p-4 text-center text-sm text-slate-500">No finalized invoices yet.</p> : <ul className="mt-2 flex flex-col gap-2">{sp.invoices.map((inv) => <li key={inv.id} className="flex items-center justify-between rounded-xl border border-slate-900/10 bg-white/30 px-4 py-3"><div><p className="text-sm font-semibold">{inv.number}</p><p className="text-xs text-slate-500">{shortDate(inv.created)} · {inv.status}</p></div><div className="text-right"><p className="text-sm font-semibold">${inv.total.toFixed(2)}</p><span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700"><CheckCircle2 className="size-3" />{inv.status}</span></div></li>)}</ul>}
             </section>
