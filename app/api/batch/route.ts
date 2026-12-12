@@ -1,0 +1,141 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  DEMO_CLINICAL_CHARTS,
+  evaluateComplianceFirewall,
+  EvaluatedChart,
+  UNIT_PRICE_CENTS,
+} from "@/lib/firewall";
+import {
+  ensureMeterAndPrice,
+  getStripe,
+  stripeErrorResponse,
+} from "@/lib/stripe";
+
+export async function POST(req: NextRequest) {
+  try {
+    const stripe = getStripe();
+    const body = await req.json().catch(() => ({}));
+    const customerId =
+      typeof body?.customerId === "string" ? body.customerId.trim() : "";
+
+    if (!customerId) {
+      return NextResponse.json(
+        { error: "customerId is required to meter verified charts." },
+        { status: 400 }
+      );
+    }
+
+    const rawCap = Number(body?.spendCapUsd ?? 500);
+    const spendCapUsd = Number.isFinite(rawCap) && rawCap >= 0 ? rawCap : 500;
+    const spendCapCents = Math.round(spendCapUsd * 100);
+
+    const hasLiveLlmKey = Boolean(process.env.OPENAI_API_KEY?.trim());
+    const requestedLlm = body?.mode === "llm";
+    const aiMode =
+      requestedLlm && hasLiveLlmKey ? "Live LLM" : "Deterministic Demo Engine";
+
+    const { meterEventName } = await ensureMeterAndPrice(stripe);
+
+    let cumulativeBilledCents = 0;
+    let haltedByCap = false;
+    const results: EvaluatedChart[] = [];
+
+    for (const chart of DEMO_CLINICAL_CHARTS) {
+      const { rules, passed, blockReason } = evaluateComplianceFirewall(chart);
+
+      if (!passed) {
+        results.push({
+          chart_id: chart.chart_id,
+          diagnosis: chart.diagnosis,
+          icd10_code: chart.icd10_code,
+          cpt_code: chart.cpt_code,
+          pii_redacted: chart.pii_redacted,
+          latency_ms: chart.latency_ms,
+          rules,
+          passed: false,
+          status: "BLOCKED",
+          block_reason: blockReason,
+          meter_event_id: null,
+          billed_cents: 0,
+          saved_cents: UNIT_PRICE_CENTS,
+        });
+        continue;
+      }
+
+      // Pre-Flight Spend Cap Gate check before calling Stripe Meter Events
+      if (cumulativeBilledCents + UNIT_PRICE_CENTS > spendCapCents) {
+        haltedByCap = true;
+        results.push({
+          chart_id: chart.chart_id,
+          diagnosis: chart.diagnosis,
+          icd10_code: chart.icd10_code,
+          cpt_code: chart.cpt_code,
+          pii_redacted: chart.pii_redacted,
+          latency_ms: chart.latency_ms,
+          rules,
+          passed: true,
+          status: "HALTED_BUDGET_CAP",
+          block_reason: `Pre-Flight Gate: $${spendCapUsd.toFixed(
+            2
+          )} Spend Cap Reached`,
+          meter_event_id: null,
+          billed_cents: 0,
+          saved_cents: UNIT_PRICE_CENTS,
+        });
+        continue;
+      }
+
+      const identifier = `sp_${chart.chart_id}_${Date.now()}`;
+      const meterEvent = await stripe.billing.meterEvents.create({
+        event_name: meterEventName,
+        payload: {
+          stripe_customer_id: customerId,
+          value: "1",
+        },
+        identifier,
+      });
+
+      cumulativeBilledCents += UNIT_PRICE_CENTS;
+
+      results.push({
+        chart_id: chart.chart_id,
+        diagnosis: chart.diagnosis,
+        icd10_code: chart.icd10_code,
+        cpt_code: chart.cpt_code,
+        pii_redacted: chart.pii_redacted,
+        latency_ms: chart.latency_ms,
+        rules,
+        passed: true,
+        status: "VERIFIED",
+        block_reason: null,
+        meter_event_id: meterEvent.identifier,
+        billed_cents: UNIT_PRICE_CENTS,
+        saved_cents: 0,
+      });
+    }
+
+    const verifiedCount = results.filter((r) => r.status === "VERIFIED").length;
+    const blockedCount = results.filter((r) => r.status === "BLOCKED").length;
+    const haltedCount = results.filter(
+      (r) => r.status === "HALTED_BUDGET_CAP"
+    ).length;
+
+    return NextResponse.json({
+      success: true,
+      aiMode,
+      spendCapUsd,
+      haltedByCap,
+      summary: {
+        totalCharts: results.length,
+        verifiedCount,
+        blockedCount,
+        haltedCount,
+        totalBilledCents: cumulativeBilledCents,
+        totalSavedCents: blockedCount * UNIT_PRICE_CENTS,
+      },
+      results,
+    });
+  } catch (err) {
+    return stripeErrorResponse(err);
+  }
+}
