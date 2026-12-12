@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getStripe, stripeErrorResponse } from "@/lib/stripe";
+import { getCustomerIdFromRequest } from "@/lib/customer-session";
 
 export async function GET(req: NextRequest) {
   try {
     const stripe = getStripe();
-    const customerId = req.nextUrl.searchParams.get("customerId")?.trim();
+    const customerId = getCustomerIdFromRequest(req);
 
     if (!customerId) {
       return NextResponse.json(
-        { error: "Query parameter customerId is required." },
-        { status: 400 }
+        { error: "Complete buyer onboarding before viewing the billing ledger." },
+        { status: 401 }
       );
     }
 
@@ -29,7 +30,6 @@ export async function GET(req: NextRequest) {
       null;
 
     const [
-      subscriptions,
       creditGrants,
       creditBalanceSummary,
       upcomingInvoice,
@@ -37,11 +37,6 @@ export async function GET(req: NextRequest) {
       invoices,
       testClock,
     ] = await Promise.all([
-      stripe.subscriptions.list({
-        customer: customerId,
-        status: "all",
-        limit: 10,
-      }),
       stripe.billing.creditGrants.list({
         customer: customerId,
         limit: 20,
@@ -55,8 +50,7 @@ export async function GET(req: NextRequest) {
               price_type: "metered",
             },
           },
-        })
-        .catch(() => null),
+        }),
       stripe.invoices
         .createPreview({
           customer: customerId,
@@ -76,25 +70,62 @@ export async function GET(req: NextRequest) {
         : Promise.resolve(null),
     ]);
 
-    return NextResponse.json({
-      customer: {
-        id: customer.id,
-        name: customer.name,
-        email: customer.email,
-        description: customer.description,
-        balance: customer.balance,
-        currency: customer.currency || "usd",
-        metadata: customer.metadata,
-        test_clock_id: testClockId,
+    return NextResponse.json(
+      {
+        customer: {
+          name: customer.name,
+          email: customer.email,
+          phone: customer.phone,
+          balance: customer.balance,
+          currency: customer.currency || "usd",
+          has_test_clock: Boolean(testClockId),
+        },
+        creditGrants: creditGrants.data.map((grant) => ({
+          voided_at: grant.voided_at,
+          amount: grant.amount,
+        })),
+        creditBalanceSummary: {
+          balances: creditBalanceSummary.balances.map((balance) => ({
+            available_balance: balance.available_balance,
+          })),
+        },
+        upcomingInvoice: upcomingInvoice
+          ? {
+              total: upcomingInvoice.total,
+              lines: {
+                data: upcomingInvoice.lines.data.map((line) => ({
+                  id: line.id,
+                  description: line.description,
+                  quantity: line.quantity,
+                  amount: line.amount,
+                })),
+              },
+            }
+          : null,
+        balanceTransactions: balanceTransactions.data.map((transaction) => ({
+          id: transaction.id,
+          amount: transaction.amount,
+          description: transaction.description,
+          created: transaction.created,
+          type: transaction.type,
+        })),
+        invoices: invoices.data.map((invoice) => ({
+          id: invoice.id,
+          number: invoice.number,
+          status: invoice.status,
+          total: invoice.total,
+          created: invoice.created,
+          hosted_invoice_url: invoice.hosted_invoice_url,
+        })),
+        testClock: testClock
+          ? {
+              frozen_time: testClock.frozen_time,
+              status: testClock.status,
+            }
+          : null,
       },
-      subscriptions: subscriptions.data,
-      creditGrants: creditGrants.data,
-      creditBalanceSummary,
-      upcomingInvoice,
-      balanceTransactions: balanceTransactions.data,
-      invoices: invoices.data,
-      testClock,
-    });
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (err) {
     return stripeErrorResponse(err);
   }

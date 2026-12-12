@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getStripe, stripeErrorResponse } from "@/lib/stripe";
+import { getCustomerIdFromRequest } from "@/lib/customer-session";
 
 export async function POST(req: NextRequest) {
   try {
     const stripe = getStripe();
     const body = await req.json().catch(() => ({}));
-    const customerId =
-      typeof body?.customerId === "string" ? body.customerId.trim() : "";
+    const customerId = getCustomerIdFromRequest(req);
     const reason =
       typeof body?.reason === "string" && body.reason.trim()
         ? body.reason.trim()
@@ -14,8 +14,8 @@ export async function POST(req: NextRequest) {
 
     if (!customerId) {
       return NextResponse.json(
-        { error: "customerId is required." },
-        { status: 400 }
+        { error: "Complete buyer onboarding before issuing an SLA rebate." },
+        { status: 401 }
       );
     }
 

@@ -8,20 +8,30 @@ import {
 import {
   ensureMeterAndPrice,
   getStripe,
-  PREPAID_GRANT_CENTS,
   stripeErrorResponse,
 } from "@/lib/stripe";
+import { getCustomerIdFromRequest } from "@/lib/customer-session";
 
 export async function POST(req: NextRequest) {
   try {
     const stripe = getStripe();
     const body = await req.json().catch(() => ({}));
-    const customerId =
-      typeof body?.customerId === "string" ? body.customerId.trim() : "";
+    const customerId = getCustomerIdFromRequest(req);
+    const batchId =
+      typeof body?.batchId === "string" ? body.batchId.trim() : "";
 
     if (!customerId) {
       return NextResponse.json(
-        { error: "customerId is required to meter verified charts." },
+        { error: "Complete buyer onboarding before running a batch." },
+        { status: 401 }
+      );
+    }
+
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(batchId)) {
+      return NextResponse.json(
+        {
+          error: "A valid batchId is required to meter verified charts.",
+        },
         { status: 400 }
       );
     }
@@ -54,8 +64,7 @@ export async function POST(req: NextRequest) {
                 price_type: "metered",
               },
             },
-          })
-          .catch(() => null),
+          }),
       ]);
 
     const activeSubscription = subscriptions.data.find((subscription) =>
@@ -91,7 +100,20 @@ export async function POST(req: NextRequest) {
       creditBalanceSummary?.balances?.[0]?.available_balance?.monetary
         ?.value;
     if (
-      typeof availableCreditCents === "number" &&
+      typeof availableCreditCents !== "number" ||
+      !Number.isFinite(availableCreditCents) ||
+      availableCreditCents < 0
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "The remaining prepaid credit balance could not be verified. No charts were metered; refresh the ledger and retry.",
+          code: "CREDIT_BALANCE_UNAVAILABLE",
+        },
+        { status: 503 }
+      );
+    }
+    if (
       availableCreditCents < UNIT_PRICE_CENTS
     ) {
       return NextResponse.json(
@@ -109,20 +131,14 @@ export async function POST(req: NextRequest) {
     const spendCapUsd = Number.isFinite(rawCap) && rawCap >= 0 ? rawCap : 500;
     const spendCapCents = Math.round(spendCapUsd * 100);
 
-    const hasLiveLlmKey = Boolean(process.env.OPENAI_API_KEY?.trim());
-    const requestedLlm = body?.mode === "llm";
-    const aiMode =
-      requestedLlm && hasLiveLlmKey ? "Live LLM" : "Deterministic Demo Engine";
+    const aiMode = "Deterministic Demo Engine";
 
     const { meterEventName } = await ensureMeterAndPrice(stripe);
 
     let cumulativeBilledCents = 0;
     let haltedByCap = false;
     const results: EvaluatedChart[] = [];
-    const creditLimitCents =
-      typeof availableCreditCents === "number"
-        ? availableCreditCents
-        : PREPAID_GRANT_CENTS;
+    const creditLimitCents = availableCreditCents;
 
     for (const chart of DEMO_CLINICAL_CHARTS) {
       const { rules, passed, blockReason } = evaluateComplianceFirewall(chart);
@@ -176,7 +192,7 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      const identifier = `sp_${chart.chart_id}_${Date.now()}`;
+      const identifier = `sp_${batchId}_${chart.chart_id}`;
       const meterEvent = await stripe.billing.meterEvents.create({
         event_name: meterEventName,
         payload: {

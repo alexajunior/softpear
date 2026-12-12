@@ -16,16 +16,37 @@ export class MissingStripeKeyError extends Error {
   }
 }
 
+export class StripeTestKeyRequiredError extends Error {
+  code = "STRIPE_TEST_KEY_REQUIRED" as const;
+
+  constructor() {
+    super(
+      "Softpear is configured for safe test-mode demos only. Set STRIPE_SECRET_KEY to an sk_test_... key."
+    );
+    this.name = "StripeTestKeyRequiredError";
+  }
+}
+
 export function getStripe(): Stripe {
   const key = process.env.STRIPE_SECRET_KEY?.trim();
-  if (!key || key === "sk_test_your_key_here" || !key.startsWith("sk_")) {
+  if (!key || key === "sk_test_your_key_here") {
     throw new MissingStripeKeyError();
+  }
+  if (!key.startsWith("sk_test_")) {
+    throw new StripeTestKeyRequiredError();
   }
   return new Stripe(key);
 }
 
 export function stripeErrorResponse(err: unknown) {
   if (err instanceof MissingStripeKeyError) {
+    return NextResponse.json(
+      { error: err.message, code: err.code },
+      { status: 503 }
+    );
+  }
+
+  if (err instanceof StripeTestKeyRequiredError) {
     return NextResponse.json(
       { error: err.message, code: err.code },
       { status: 503 }
@@ -198,7 +219,7 @@ export async function ensurePrepaidCreditGrant(
       throw new Error("Checkout session does not belong to this customer.");
     }
 
-    if (session.status !== "complete") {
+    if (session.status !== "complete" || session.payment_status !== "paid") {
       return { grant: null, created: false, pending: true };
     }
   }
@@ -221,26 +242,29 @@ export async function ensurePrepaidCreditGrant(
     throw new Error("Customer has been deleted in Stripe.");
   }
 
-  const grant = await stripe.billing.creditGrants.create({
-    customer: customerId,
-    name: "Softpear $500.00 Prepaid AI Credit Jar",
-    category: "paid",
-    amount: {
-      type: "monetary",
-      monetary: {
-        currency: "usd",
-        value: PREPAID_GRANT_CENTS,
+  const grant = await stripe.billing.creditGrants.create(
+    {
+      customer: customerId,
+      name: "Softpear $500.00 Prepaid AI Credit Jar",
+      category: "paid",
+      amount: {
+        type: "monetary",
+        monetary: {
+          currency: "usd",
+          value: PREPAID_GRANT_CENTS,
+        },
+      },
+      applicability_config: {
+        scope: {
+          price_type: "metered",
+        },
+      },
+      metadata: {
+        softpear_grant: "initial_500",
       },
     },
-    applicability_config: {
-      scope: {
-        price_type: "metered",
-      },
-    },
-    metadata: {
-      softpear_grant: "initial_500",
-    },
-  });
+    sessionId ? { idempotencyKey: `softpear-credit-grant-${sessionId}` } : undefined
+  );
 
   await stripe.customers.update(customerId, {
     metadata: {

@@ -1,19 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getStripe, stripeErrorResponse } from "@/lib/stripe";
+import { getCustomerIdFromRequest } from "@/lib/customer-session";
 
 const THIRTY_DAYS_SECONDS = 30 * 24 * 60 * 60; // 2,592,000 seconds
 
 export async function POST(req: NextRequest) {
   try {
     const stripe = getStripe();
-    const body = await req.json().catch(() => ({}));
-    const customerId =
-      typeof body?.customerId === "string" ? body.customerId.trim() : "";
+    const customerId = getCustomerIdFromRequest(req);
 
     if (!customerId) {
       return NextResponse.json(
-        { error: "customerId is required." },
-        { status: 400 }
+        { error: "Complete buyer onboarding before advancing the billing clock." },
+        { status: 401 }
       );
     }
 
@@ -53,7 +52,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      testClockId,
       previousFrozenTime: clock.frozen_time,
       newFrozenTime: updatedClock.frozen_time,
       status: updatedClock.status,

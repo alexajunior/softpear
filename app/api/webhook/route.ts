@@ -11,22 +11,26 @@ export async function POST(req: NextRequest) {
     const stripe = getStripe();
     const rawBody = await req.text();
     const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
-    let event: Stripe.Event;
-
-    if (webhookSecret) {
-      const sig = req.headers.get("stripe-signature");
-      if (!sig) {
-        return NextResponse.json(
-          { error: "Missing stripe-signature header." },
-          { status: 400 }
-        );
-      }
-      event = stripe.webhooks.constructEvent(rawBody, sig, webhookSecret);
-    } else {
-      event = JSON.parse(rawBody) as Stripe.Event;
+    if (!webhookSecret) {
+      return NextResponse.json(
+        { error: "STRIPE_WEBHOOK_SECRET is required to verify webhook events." },
+        { status: 503 }
+      );
     }
 
-    if (event.type === "checkout.session.completed") {
+    const sig = req.headers.get("stripe-signature");
+    if (!sig) {
+      return NextResponse.json(
+        { error: "Missing stripe-signature header." },
+        { status: 400 }
+      );
+    }
+    const event = stripe.webhooks.constructEvent(rawBody, sig, webhookSecret);
+
+    if (
+      event.type === "checkout.session.completed" ||
+      event.type === "checkout.session.async_payment_succeeded"
+    ) {
       const session = event.data.object as Stripe.Checkout.Session;
       const customerId =
         typeof session.customer === "string"

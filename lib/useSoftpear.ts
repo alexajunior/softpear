@@ -7,7 +7,6 @@ import { DEMO_CLINICAL_CHARTS, EvaluatedChart } from "@/lib/firewall";
 
 export const PRICE_PER_CHART = 0.2;
 export const COMMIT = 500;
-const STORAGE_KEY = "softpear_customer_id";
 
 export type RuleKey = "icd" | "cpt" | "pii" | "sla";
 export type ChartStatus =
@@ -55,14 +54,13 @@ export interface UpcomingInvoiceLine {
 
 interface StripeLedgerPayload {
   customer: {
-    id: string;
     name: string | null;
+    email: string | null;
+    phone: string | null;
     balance: number;
-    test_clock_id: string | null;
+    has_test_clock: boolean;
   };
-  subscriptions: Array<{ id: string; status: string }>;
   creditGrants: Array<{
-    id: string;
     voided_at: number | null;
     amount: { monetary?: { value: number } };
   }>;
@@ -98,7 +96,6 @@ interface StripeLedgerPayload {
     hosted_invoice_url?: string | null;
   }>;
   testClock: {
-    id: string;
     frozen_time: number;
     status: string;
   } | null;
@@ -129,11 +126,15 @@ export function useSoftpear() {
   const searchParams = useSearchParams();
   const initializedRef = useRef(false);
 
-  const [customerId, setCustomerId] = useState<string | null>(null);
-  const [customerInput, setCustomerInput] = useState("");
-  const [customerName, setCustomerName] = useState("Apex Health RCM · Dallas, TX");
+  const [hasCustomer, setHasCustomer] = useState(false);
+  const [customerNameInput, setCustomerNameInput] = useState("");
+  const [customerEmailInput, setCustomerEmailInput] = useState("");
+  const [customerPhoneInput, setCustomerPhoneInput] = useState("");
+  const [customerName, setCustomerName] = useState("Softpear demo");
+  const [customerEmail, setCustomerEmail] = useState<string | null>(null);
+  const [customerPhone, setCustomerPhone] = useState<string | null>(null);
   const [attachClock, setAttachClock] = useState(true);
-  const [clockId, setClockId] = useState<string | null>(null);
+  const [hasClock, setHasClock] = useState(false);
   const [clockDate, setClockDate] = useState<Date>(() => new Date());
   const [clockStatus, setClockStatus] = useState<string | null>(null);
 
@@ -159,17 +160,21 @@ export function useSoftpear() {
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
   const [advancing, setAdvancing] = useState(false);
   const [missingStripeKey, setMissingStripeKey] = useState<string | null>(null);
+  const batchIdRef = useRef<string | null>(null);
 
-  const fetchLedger = useCallback(async (targetId: string) => {
-    if (!targetId.trim()) return false;
+  const fetchLedger = useCallback(async (silent = false) => {
     setRefreshing(true);
     try {
-      const res = await fetch(
-        `/api/ledger?customerId=${encodeURIComponent(targetId.trim())}`,
-        { cache: "no-store" }
-      );
+      const res = await fetch("/api/ledger", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 401) {
+          setHasCustomer(false);
+          if (!silent) {
+            toast.info("Complete buyer onboarding to view the Stripe ledger.");
+          }
+          return false;
+        }
         if (data?.code === "MISSING_STRIPE_KEY") {
           setMissingStripeKey(data.error);
           toast.error("Stripe API Key Missing", { description: data.error });
@@ -182,13 +187,16 @@ export function useSoftpear() {
       }
 
       setMissingStripeKey(null);
+      setHasCustomer(true);
       const ledger = data as StripeLedgerPayload;
 
       if (ledger.customer?.name) {
-        setCustomerName(`${ledger.customer.name} · Dallas, TX`);
+        setCustomerName(ledger.customer.name);
       }
+      setCustomerEmail(ledger.customer?.email ?? null);
+      setCustomerPhone(ledger.customer?.phone ?? null);
 
-      setClockId(ledger.customer?.test_clock_id ?? null);
+      setHasClock(Boolean(ledger.customer?.has_test_clock));
       if (ledger.testClock?.frozen_time) {
         setClockDate(new Date(ledger.testClock.frozen_time * 1000));
         setClockStatus(ledger.testClock.status);
@@ -207,7 +215,7 @@ export function useSoftpear() {
         ledger.creditBalanceSummary?.balances?.[0]?.available_balance?.monetary
           ?.value;
       const remainingDollars =
-        typeof availableCents === "number" ? availableCents / 100 : grantDollars;
+        typeof availableCents === "number" ? availableCents / 100 : 0;
 
       setCreditGrant(grantDollars);
       setCreditRemaining(activeGrants.length > 0 ? remainingDollars : 0);
@@ -251,10 +259,12 @@ export function useSoftpear() {
       setRefreshedAt(new Date());
       return true;
     } catch (err) {
-      toast.error("Network Error", {
-        description:
-          err instanceof Error ? err.message : "Failed to load Stripe ledger.",
-      });
+      if (!silent) {
+        toast.error("Network Error", {
+          description:
+            err instanceof Error ? err.message : "Failed to load Stripe ledger.",
+        });
+      }
       return false;
     } finally {
       setRefreshing(false);
@@ -266,40 +276,37 @@ export function useSoftpear() {
     initializedRef.current = true;
 
     const checkout = searchParams.get("checkout");
-    const urlCustomerId = searchParams.get("customerId");
     const sessionId = searchParams.get("session_id");
-    const storedId =
-      typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
 
-    const activeId = urlCustomerId || storedId || null;
-    const activateCustomer = async (id: string) => {
-      if (await fetchLedger(id)) {
-        setCustomerId(id);
-        localStorage.setItem(STORAGE_KEY, id);
-      }
-    };
-
-    if (checkout === "success" && urlCustomerId) {
-      toast.success("Checkout complete", {
-        description: `${urlCustomerId} · provisioning $500.00 credit grant`,
-      });
+    if (checkout === "success" && sessionId) {
       (async () => {
         try {
           const response = await fetch("/api/onboard/confirm", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              customerId: urlCustomerId,
-              sessionId: sessionId || undefined,
-            }),
+            body: JSON.stringify({ sessionId }),
           });
           const result = await response.json();
           if (!response.ok) {
-            toast.error("Credit grant provisioning failed", {
-              description:
-                result.error || "Unable to provision the prepaid credit grant.",
-            });
+            if (response.status === 409) {
+              toast.info("Payment is still processing", {
+                description:
+                  result.error || "Refresh this page after Stripe confirms payment.",
+              });
+            } else {
+              toast.error("Credit grant provisioning failed", {
+                description:
+                  result.error ||
+                  "Unable to confirm payment and provision the prepaid credit grant.",
+              });
+            }
+            return;
           }
+          toast.success("Checkout complete", {
+            description:
+              "Payment confirmed. Your $500.00 prepaid credit is being provisioned.",
+          });
+          await fetchLedger();
         } catch (err) {
           toast.error("Credit grant provisioning failed", {
             description:
@@ -307,32 +314,47 @@ export function useSoftpear() {
                 ? err.message
                 : "Unable to provision the prepaid credit grant.",
           });
-        } finally {
-          await activateCustomer(urlCustomerId);
         }
       })();
     } else if (checkout === "cancelled") {
       toast.warning("Stripe Checkout cancelled", {
         description: "You can retry buyer onboarding whenever you are ready.",
       });
-      if (storedId && storedId !== urlCustomerId) {
-        activateCustomer(storedId);
-      } else {
-        localStorage.removeItem(STORAGE_KEY);
-      }
-    } else if (activeId) {
-      activateCustomer(activeId);
+      void Promise.resolve().then(() => fetchLedger(true));
+    } else if (checkout === "success") {
+      toast.error("Checkout confirmation is missing", {
+        description:
+          "Return to Softpear and complete checkout again to confirm your payment.",
+      });
+    } else {
+      void Promise.resolve().then(() => fetchLedger(true));
     }
   }, [searchParams, fetchLedger]);
 
   const onboard = async () => {
     if (onboarding) return;
+    const name = customerNameInput.trim();
+    const email = customerEmailInput.trim().toLowerCase();
+    const phone = customerPhoneInput.trim();
+    if (!name) {
+      toast.error("Enter your name or business name to continue.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error("Enter a valid email address to continue.");
+      return;
+    }
     setOnboarding(true);
     try {
       const res = await fetch("/api/onboard", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ attachTestClock: attachClock }),
+        body: JSON.stringify({
+          customerName: name,
+          email,
+          phone: phone || undefined,
+          attachTestClock: attachClock,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -343,9 +365,6 @@ export function useSoftpear() {
           description: data.error || "Unable to create Checkout session.",
         });
         return;
-      }
-      if (data.customerId && typeof window !== "undefined") {
-        localStorage.setItem(STORAGE_KEY, data.customerId);
       }
       if (data.url) {
         window.location.href = data.url;
@@ -360,37 +379,10 @@ export function useSoftpear() {
     }
   };
 
-  const loadCustomer = async () => {
-    const id = customerInput.trim();
-    if (!id) {
-      toast.info("Enter a Stripe customer ID to load an existing buyer.");
-      return;
-    }
-    if (!/^cus_[A-Za-z0-9]{4,}$/.test(id)) {
-      toast.error("Enter a valid Stripe customer ID", {
-        description: "Customer IDs start with cus_",
-      });
-      return;
-    }
-    const ok = await fetchLedger(id);
-    if (ok) {
-      setCustomerId(id);
-      if (typeof window !== "undefined") {
-        localStorage.setItem(STORAGE_KEY, id);
-      }
-      setCharts(seedCharts());
-      setPeriodMetered(0);
-      setBlockedTotal(0);
-      setHasRun(false);
-      setCustomerInput("");
-      toast.success("Customer loaded", { description: id });
-    }
-  };
-
   const runBatch = async () => {
     if (running) return;
-    if (!customerId) {
-      toast.info("Onboard or load a buyer before running the clinical batch.", {
+    if (!hasCustomer) {
+      toast.info("Complete buyer onboarding before running the clinical batch.", {
         description:
           "The batch only meters verified charts against a real Stripe customer.",
       });
@@ -398,6 +390,8 @@ export function useSoftpear() {
     }
     const parsed = Number.parseFloat(spendCap);
     const spendCapUsd = Number.isFinite(parsed) && parsed >= 0 ? parsed : 500;
+    const batchId = batchIdRef.current ?? crypto.randomUUID();
+    batchIdRef.current = batchId;
 
     setRunning(true);
     setHasRun(true);
@@ -407,7 +401,7 @@ export function useSoftpear() {
       const res = await fetch("/api/batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ customerId, spendCapUsd }),
+        body: JSON.stringify({ spendCapUsd, batchId }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -450,6 +444,7 @@ export function useSoftpear() {
 
       setPeriodMetered(data.summary?.verifiedCount ?? 0);
       setBlockedTotal(data.summary?.blockedCount ?? 0);
+      batchIdRef.current = null;
 
       if (data.haltedByCap) {
         toast.warning("Pre-Flight Gate halted the batch mid-execution", {
@@ -467,7 +462,7 @@ export function useSoftpear() {
         });
       }
 
-      await fetchLedger(customerId);
+      await fetchLedger();
     } catch (err) {
       setCharts(seedCharts());
       toast.error("Batch error", {
@@ -481,8 +476,8 @@ export function useSoftpear() {
 
   const simulateSla = async () => {
     if (slaBusy) return;
-    if (!customerId) {
-      toast.info("Onboard or load a buyer before issuing an SLA rebate.", {
+    if (!hasCustomer) {
+      toast.info("Complete buyer onboarding before issuing an SLA rebate.", {
         description:
           "The $2.00 rebate is recorded as a Stripe customer balance transaction.",
       });
@@ -494,7 +489,6 @@ export function useSoftpear() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          customerId,
           reason: "sp_Automated SLA Breach Rebate",
         }),
       });
@@ -508,7 +502,7 @@ export function useSoftpear() {
       toast.success("Rebate issued", {
         description: `${data.transactionId} · −$2.00 customer balance transaction`,
       });
-      await fetchLedger(customerId);
+      await fetchLedger();
     } catch (err) {
       toast.error("Rebate error", {
         description:
@@ -521,23 +515,23 @@ export function useSoftpear() {
 
   const refreshLedger = async () => {
     if (refreshing) return;
-    if (!customerId) {
-      toast.info("Load a Stripe customer to refresh the live ledger.");
+    if (!hasCustomer) {
+      toast.info("Complete buyer onboarding before refreshing the ledger.");
       return;
     }
-    await fetchLedger(customerId);
+    await fetchLedger();
   };
 
   const advanceClock = async () => {
     if (advancing) return;
-    if (!customerId) {
-      toast.info("Onboard or load a buyer before advancing the billing clock.");
+    if (!hasCustomer) {
+      toast.info("Complete buyer onboarding before advancing the billing clock.");
       return;
     }
-    if (!clockId) {
+    if (!hasClock) {
       toast.info("This buyer has no Stripe Test Clock attached.", {
         description:
-          "Enable the 30-day test clock when onboarding a buyer, then load that customer.",
+          "Enable the 30-day test clock when onboarding a buyer.",
       });
       return;
     }
@@ -545,8 +539,6 @@ export function useSoftpear() {
     try {
       const res = await fetch("/api/advance-clock", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ customerId }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -570,9 +562,9 @@ export function useSoftpear() {
         )}. Finalizing Stripe invoice...`,
       });
 
-      await fetchLedger(customerId);
+      await fetchLedger();
       setTimeout(() => {
-        fetchLedger(customerId);
+        fetchLedger();
       }, 3500);
     } catch (err) {
       toast.error("Clock error", {
@@ -593,25 +585,30 @@ export function useSoftpear() {
   const net = upcomingTotal !== null ? upcomingTotal : computedNet;
 
   const steps: [boolean, boolean, boolean, boolean] = [
-    !!customerId,
+    hasCustomer,
     hasRun,
     slaTxns.length > 0,
     invoices.length > 0,
   ];
 
   return {
-    customerId,
+    hasCustomer,
     customerName,
-    customerInput,
-    setCustomerInput,
+    customerEmail,
+    customerPhone,
+    customerNameInput,
+    setCustomerNameInput,
+    customerEmailInput,
+    setCustomerEmailInput,
+    customerPhoneInput,
+    setCustomerPhoneInput,
     attachClock,
     setAttachClock,
-    clockId,
+    hasClock,
     clockDate,
     clockStatus,
     onboarding,
     onboard,
-    loadCustomer,
     charts,
     spendCap,
     setSpendCap,
