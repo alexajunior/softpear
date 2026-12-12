@@ -144,9 +144,9 @@ export default function CommandCenter() {
                   <span className="block text-sm font-medium">Attach 30-day billing test clock</span>
                   <span className="text-xs text-slate-500">{sp.clockId ? `${sp.clockId} · ${shortDate(sp.clockDate)}` : "Applied when the buyer is onboarded"}</span>
                 </span>
-                <input type="checkbox" checked={sp.attachClock} onChange={(e) => sp.setAttachClock(e.target.checked)} className="sr-only" />
-                <span className="relative h-[26px] w-[44px] shrink-0 rounded-full bg-slate-300 transition-colors has-[:checked]:bg-emerald-600">
-                  <span className="absolute top-[3px] left-[3px] size-5 rounded-full bg-white shadow-sm transition-transform has-[:checked]:translate-x-[18px]" />
+                <input type="checkbox" checked={sp.attachClock} onChange={(e) => sp.setAttachClock(e.target.checked)} className="peer sr-only" />
+                <span className={`relative h-[26px] w-[44px] shrink-0 rounded-full transition-colors ${sp.attachClock ? "bg-emerald-600" : "bg-slate-300"}`}>
+                  <span className={`absolute top-[3px] left-[3px] size-5 rounded-full bg-white shadow-sm transition-transform ${sp.attachClock ? "translate-x-[18px]" : "translate-x-0"}`} />
                 </span>
               </label>
 
@@ -199,10 +199,13 @@ export default function CommandCenter() {
                 <div className="relative mt-2"><span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500">$</span><input id="spend-cap" type="number" step="0.01" min="0" value={sp.spendCap} onChange={(e) => sp.setSpendCap(e.target.value)} disabled={sp.running} className="min-h-[42px] w-44 rounded-xl border border-white/80 bg-white/55 pl-8 pr-4 text-[17px] outline-none" /></div>
                 <p className="mt-1 text-xs text-slate-500">Tip: set to <button type="button" onClick={() => sp.setSpendCap("0.60")} className="font-semibold text-primary underline">0.60</button> to test a mid-batch halt.</p>
               </div>
-              <button type="button" onClick={sp.runBatch} disabled={!sp.customerId || sp.running} className="flex min-h-[44px] items-center gap-2 rounded-full bg-primary px-6 text-sm font-medium text-white disabled:opacity-50">
-                {sp.running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4 fill-current" />}
-                {sp.running ? "Validating batch…" : "Run 6-Chart Clinical Batch"}
-              </button>
+              <div className="flex flex-col items-end">
+                <button type="button" onClick={sp.runBatch} disabled={!sp.customerId || sp.running} className="flex min-h-[44px] items-center gap-2 rounded-full bg-primary px-6 text-sm font-medium text-white disabled:opacity-50">
+                  {sp.running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4 fill-current" />}
+                  {sp.running ? "Validating batch…" : "Run 6-Chart Clinical Batch"}
+                </button>
+                {!sp.customerId && <p className="mt-1 text-xs text-slate-500">Onboard or load a customer first</p>}
+              </div>
             </div>
             <div className="mt-4 overflow-x-auto">
               <table className="w-full min-w-[820px] border-collapse text-left">

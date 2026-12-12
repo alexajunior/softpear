@@ -8,6 +8,7 @@ import {
 import {
   ensureMeterAndPrice,
   getStripe,
+  PREPAID_GRANT_CENTS,
   stripeErrorResponse,
 } from "@/lib/stripe";
 
@@ -25,6 +26,85 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const customer = await stripe.customers.retrieve(customerId);
+    if ("deleted" in customer && customer.deleted) {
+      return NextResponse.json(
+        { error: "Customer has been deleted in Stripe." },
+        { status: 404 }
+      );
+    }
+
+    const [subscriptions, creditGrants, creditBalanceSummary] =
+      await Promise.all([
+        stripe.subscriptions.list({
+          customer: customerId,
+          status: "all",
+          limit: 10,
+        }),
+        stripe.billing.creditGrants.list({
+          customer: customerId,
+          limit: 20,
+        }),
+        stripe.billing.creditBalanceSummaries
+          .retrieve({
+            customer: customerId,
+            filter: {
+              type: "applicability_scope",
+              applicability_scope: {
+                price_type: "metered",
+              },
+            },
+          })
+          .catch(() => null),
+      ]);
+
+    const activeSubscription = subscriptions.data.find((subscription) =>
+      ["active", "trialing"].includes(subscription.status)
+    );
+    if (!activeSubscription) {
+      return NextResponse.json(
+        {
+          error:
+            "No active subscription found. Complete Stripe Checkout before running a batch.",
+          code: "INACTIVE_SUBSCRIPTION",
+        },
+        { status: 409 }
+      );
+    }
+
+    const activeGrant = creditGrants.data.find(
+      (grant) =>
+        !grant.voided_at && grant.metadata?.softpear_grant === "initial_500"
+    );
+    if (!activeGrant) {
+      return NextResponse.json(
+        {
+          error:
+            "No prepaid $500 credit grant found. Provision the buyer credit grant before running a batch.",
+          code: "MISSING_CREDIT_GRANT",
+        },
+        { status: 409 }
+      );
+    }
+
+    const availableCreditCents =
+      creditBalanceSummary?.balances?.[0]?.available_balance?.monetary
+        ?.value;
+    if (
+      typeof availableCreditCents === "number" &&
+      availableCreditCents < UNIT_PRICE_CENTS
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Pre-Flight Gate halted the batch because the remaining prepaid credit balance is below $0.20.",
+          code: "INSUFFICIENT_CREDIT",
+          availableCreditCents,
+        },
+        { status: 409 }
+      );
+    }
+
     const rawCap = Number(body?.spendCapUsd ?? 500);
     const spendCapUsd = Number.isFinite(rawCap) && rawCap >= 0 ? rawCap : 500;
     const spendCapCents = Math.round(spendCapUsd * 100);
@@ -39,6 +119,10 @@ export async function POST(req: NextRequest) {
     let cumulativeBilledCents = 0;
     let haltedByCap = false;
     const results: EvaluatedChart[] = [];
+    const creditLimitCents =
+      typeof availableCreditCents === "number"
+        ? availableCreditCents
+        : PREPAID_GRANT_CENTS;
 
     for (const chart of DEMO_CLINICAL_CHARTS) {
       const { rules, passed, blockReason } = evaluateComplianceFirewall(chart);
@@ -63,8 +147,17 @@ export async function POST(req: NextRequest) {
       }
 
       // Pre-Flight Spend Cap Gate check before calling Stripe Meter Events
-      if (cumulativeBilledCents + UNIT_PRICE_CENTS > spendCapCents) {
+      if (
+        cumulativeBilledCents + UNIT_PRICE_CENTS > spendCapCents ||
+        cumulativeBilledCents + UNIT_PRICE_CENTS > creditLimitCents
+      ) {
         haltedByCap = true;
+        const reason =
+          cumulativeBilledCents + UNIT_PRICE_CENTS > creditLimitCents
+            ? "Pre-Flight Gate: Remaining prepaid credit balance insufficient"
+            : `Pre-Flight Gate: $${spendCapUsd.toFixed(
+                2
+              )} Spend Cap Reached`;
         results.push({
           chart_id: chart.chart_id,
           diagnosis: chart.diagnosis,
@@ -75,9 +168,7 @@ export async function POST(req: NextRequest) {
           rules,
           passed: true,
           status: "HALTED_BUDGET_CAP",
-          block_reason: `Pre-Flight Gate: $${spendCapUsd.toFixed(
-            2
-          )} Spend Cap Reached`,
+          block_reason: reason,
           meter_event_id: null,
           billed_cents: 0,
           saved_cents: UNIT_PRICE_CENTS,
