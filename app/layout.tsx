@@ -1,30 +1,27 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Inter } from "next/font/google";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
 });
 
 export const metadata: Metadata = {
-  title: "Softpear Trust Command Center | Zero-Trust AI Billing Firewall",
+  title: "Softpear · Trust Command Center",
   description:
-    "Cross-border USD AI billing firewall with deterministic HIPAA/ICD-10/CPT compliance checks, Stripe Billing Meters, Prepaid Credit Grants, and SLA rebates.",
+    "Zero-Trust AI Billing Firewall for Cross-Border USD: deterministic HIPAA, ICD-10, CPT & SLA compliance verification before Stripe Meter ingestion.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html lang="en" className={inter.variable}>
+      <body className="min-h-screen antialiased">{children}</body>
     </html>
   );
 }
